@@ -169,16 +169,19 @@ class Store:
 # ----------------------------------------------------------------------------
 
 PALETTE = {
-    "bg": "#f6f7f9",
+    "bg": "#f0f2f5",
     "card": "#ffffff",
-    "ink": "#1f2430",
-    "muted": "#6b7280",
-    "accent": "#2f855a",       # calm green — the color of a kept promise
-    "accent_dark": "#276749",
-    "accent_soft": "#e6f4ec",
-    "danger": "#b91c1c",
-    "line": "#e5e7eb",
-    "bar_bg": "#e5e7eb",
+    "ink": "#1a1a2e",
+    "muted": "#8e8e98",
+    "accent": "#4a90d9",       # smooth blue
+    "accent_dark": "#357abd",
+    "accent_soft": "#e8f0fe",
+    "danger": "#e74c3c",
+    "danger_soft": "#fde8e5",
+    "line": "#e8e8ec",
+    "bar_bg": "#e8e8ec",
+    "shadow": "#d0d0d0",       # Fixed: removed alpha channel
+    "hover": "#f4f6f8",
 }
 
 
@@ -197,10 +200,10 @@ def run_app():
     root.configure(bg=PALETTE["bg"])
 
     base_family = "DejaVu Sans"
-    f_title = tkfont.Font(family=base_family, size=18, weight="bold")
-    f_stat = tkfont.Font(family=base_family, size=22, weight="bold")
+    f_title = tkfont.Font(family=base_family, size=20, weight="bold")
+    f_stat = tkfont.Font(family=base_family, size=24, weight="bold")
     f_label = tkfont.Font(family=base_family, size=9)
-    f_section = tkfont.Font(family=base_family, size=11, weight="bold")
+    f_section = tkfont.Font(family=base_family, size=12, weight="bold")
     f_item = tkfont.Font(family=base_family, size=11)
     f_item_done = tkfont.Font(family=base_family, size=11, overstrike=1)
     f_small = tkfont.Font(family=base_family, size=9)
@@ -208,32 +211,37 @@ def run_app():
 
     # ---- header ------------------------------------------------------------
     header = tk.Frame(root, bg=PALETTE["bg"])
-    header.pack(fill="x", padx=20, pady=(18, 8))
+    header.pack(fill="x", padx=24, pady=(20, 10))
 
     tk.Label(header, text="Habit Tracker", font=f_title,
              bg=PALETTE["bg"], fg=PALETTE["ink"]).pack(side="left")
-    tk.Label(header, text=dt.date.today().strftime("%A, %d %B %Y"),
-             font=f_small, bg=PALETTE["bg"], fg=PALETTE["muted"]
-             ).pack(side="right", pady=6)
+    date_label = tk.Label(header, text=dt.date.today().strftime("%A, %d %B %Y"),
+                         font=f_small, bg=PALETTE["bg"], fg=PALETTE["muted"])
+    date_label.pack(side="right", pady=8)
 
-    # ---- stat cards --------------------------------------------------------
+    # ---- stat cards with border effect -------------------------------------
     stats = tk.Frame(root, bg=PALETTE["bg"])
-    stats.pack(fill="x", padx=20, pady=(0, 10))
+    stats.pack(fill="x", padx=24, pady=(0, 12))
     stats.columnconfigure((0, 1), weight=1, uniform="stat")
 
     def make_stat_card(parent, col, title):
-        card = tk.Frame(parent, bg=PALETTE["card"], highlightthickness=1,
-                        highlightbackground=PALETTE["line"])
-        card.grid(row=0, column=col, sticky="nsew",
-                  padx=(0, 10) if col == 0 else (10, 0))
+        # Outer frame for shadow/border effect
+        outer = tk.Frame(parent, bg=PALETTE["shadow"])
+        outer.grid(row=0, column=col, sticky="nsew",
+                  padx=(0, 12) if col == 0 else (12, 0), pady=2)
+        
+        card = tk.Frame(outer, bg=PALETTE["card"], highlightthickness=1,
+                       highlightbackground=PALETTE["line"])
+        card.pack(fill="both", expand=True, padx=2, pady=2)
+        
         tk.Label(card, text=title, font=f_label, bg=PALETTE["card"],
-                 fg=PALETTE["muted"]).pack(anchor="w", padx=14, pady=(12, 0))
+                 fg=PALETTE["muted"]).pack(anchor="w", padx=16, pady=(14, 0))
         value = tk.Label(card, text="0%", font=f_stat, bg=PALETTE["card"],
                          fg=PALETTE["ink"])
-        value.pack(anchor="w", padx=14)
+        value.pack(anchor="w", padx=16)
         bar = tk.Canvas(card, height=6, bg=PALETTE["bar_bg"],
-                        highlightthickness=0)
-        bar.pack(fill="x", padx=14, pady=(6, 14))
+                       highlightthickness=0)
+        bar.pack(fill="x", padx=16, pady=(8, 16))
         return value, bar
 
     today_value, today_bar = make_stat_card(stats, 0, "TODAY'S COMPLETION")
@@ -243,12 +251,32 @@ def run_app():
         bar.delete("all")
         bar.update_idletasks()
         w = max(bar.winfo_width(), 1)
-        bar.create_rectangle(0, 0, w * percent / 100.0, 8,
-                             fill=PALETTE["accent"], width=0)
+        
+        # Simple animated bar
+        target_width = w * percent / 100.0
+        steps = 15
+        
+        def animate_bar(step=0):
+            if step <= steps:
+                bar.delete("all")
+                current = target_width * step / steps
+                # Background
+                bar.create_rectangle(0, 0, w, 8, fill=PALETTE["bar_bg"], width=0)
+                # Progress
+                bar.create_rectangle(0, 0, current, 8,
+                                   fill=PALETTE["accent"], width=0)
+                bar.after(20, lambda: animate_bar(step + 1))
+            else:
+                bar.delete("all")
+                bar.create_rectangle(0, 0, w, 8, fill=PALETTE["bar_bg"], width=0)
+                bar.create_rectangle(0, 0, target_width, 8,
+                                   fill=PALETTE["accent"], width=0)
+        
+        animate_bar()
 
     # ---- scrollable body ---------------------------------------------------
     body_wrap = tk.Frame(root, bg=PALETTE["bg"])
-    body_wrap.pack(fill="both", expand=True, padx=20)
+    body_wrap.pack(fill="both", expand=True, padx=24)
 
     canvas = tk.Canvas(body_wrap, bg=PALETTE["bg"], highlightthickness=0)
     scrollbar = tk.Scrollbar(body_wrap, orient="vertical", command=canvas.yview)
@@ -264,11 +292,12 @@ def run_app():
     body.bind("<Configure>", on_body_configure)
     canvas.bind("<Configure>", on_body_configure)
 
+    # Smooth scrolling
     def on_mousewheel(event):
         if event.num == 4 or event.delta > 0:
-            canvas.yview_scroll(-2, "units")
+            canvas.yview_scroll(-3, "units")
         elif event.num == 5 or event.delta < 0:
-            canvas.yview_scroll(2, "units")
+            canvas.yview_scroll(3, "units")
     for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
         root.bind_all(seq, on_mousewheel)
 
@@ -292,9 +321,10 @@ def run_app():
         entry.bind("<FocusIn>", on_focus_in)
         entry.bind("<FocusOut>", on_focus_out)
 
-    def confirm_delete(kind, item):
+    def confirm_delete(kind, item, parent_frame=None):
         if messagebox.askyesno("Remove item",
-                               f"Remove \u201c{item['name']}\u201d and its history?"):
+                               f"Remove '{item['name']}' and its history?\n\n"
+                               "This action cannot be undone."):
             store.remove(kind, item["id"])
             rebuild()
 
@@ -306,11 +336,11 @@ def run_app():
             return "Weekdays"
         if days == [5, 6]:
             return "Weekend"
-        return "\u00b7".join(DAY_NAMES[d] for d in days)
+        return "·".join(DAY_NAMES[d] for d in days)
 
     def item_row(parent, kind, item, checkable):
         row = tk.Frame(parent, bg=PALETTE["card"])
-        row.pack(fill="x", padx=6)
+        row.pack(fill="x", padx=8, pady=2)
 
         done = checkable and store.is_done(item)
 
@@ -321,60 +351,119 @@ def run_app():
                 store.toggle(kind, item["id"])
                 rebuild()
 
-            tk.Checkbutton(row, variable=var, command=on_toggle,
+            check = tk.Checkbutton(row, variable=var, command=on_toggle,
                            bg=PALETTE["card"], activebackground=PALETTE["card"],
-                           selectcolor=PALETTE["card"],
-                           highlightthickness=0, bd=0
-                           ).pack(side="left", padx=(6, 2), pady=6)
+                           selectcolor=PALETTE["accent_soft"],
+                           highlightthickness=0, bd=0)
+            check.pack(side="left", padx=(8, 4), pady=10)
         else:
-            tk.Label(row, text="\u2022", bg=PALETTE["card"],
-                     fg=PALETTE["line"]).pack(side="left", padx=(12, 8), pady=6)
+            tk.Label(row, text="•", bg=PALETTE["card"],
+                     fg=PALETTE["line"], font=f_item).pack(side="left", 
+                                                            padx=(14, 10), 
+                                                            pady=10)
 
+        # Time badge for schedule items
         if item.get("time"):
-            tk.Label(row, text=item["time"], font=f_small, width=6,
-                     bg=PALETTE["accent_soft"] if not done else PALETTE["card"],
-                     fg=PALETTE["accent"] if not done else PALETTE["muted"]
-                     ).pack(side="left", padx=(0, 8))
+            time_frame = tk.Frame(row, 
+                                bg=PALETTE["accent_soft"] if not done else PALETTE["bg"])
+            time_frame.pack(side="left", padx=(0, 10))
+            
+            tk.Label(time_frame, text=item["time"], font=f_small, 
+                     bg=time_frame.cget("bg"),
+                     fg=PALETTE["accent"] if not done else PALETTE["muted"],
+                     padx=8, pady=3).pack()
 
-        tk.Label(row, text=item["name"],
+        # Item name
+        name_label = tk.Label(row, text=item["name"],
                  font=f_item_done if done else f_item,
                  bg=PALETTE["card"],
                  fg=PALETTE["muted"] if done else PALETTE["ink"],
-                 anchor="w").pack(side="left", fill="x", expand=True)
+                 anchor="w")
+        name_label.pack(side="left", fill="both", expand=True, padx=4)
 
+        # Days summary badge
         ds = days_summary(item)
         if ds:
-            tk.Label(row, text=ds, font=f_chip, bg=PALETTE["card"],
-                     fg=PALETTE["muted"]).pack(side="left", padx=6)
+            days_frame = tk.Frame(row, bg=PALETTE["bg"])
+            days_frame.pack(side="left", padx=4)
+            
+            tk.Label(days_frame, text=ds, font=f_chip, 
+                     bg=PALETTE["bg"],
+                     fg=PALETTE["muted"], padx=8, pady=3).pack()
 
+        # Streak indicator
         s = store.streak(item)
         if s > 0:
-            tk.Label(row, text=f"\U0001f525 {s}d", font=f_small,
-                     bg=PALETTE["card"], fg=PALETTE["muted"]
-                     ).pack(side="left", padx=6)
+            streak_frame = tk.Frame(row, bg=PALETTE["card"])
+            streak_frame.pack(side="left", padx=4)
+            
+            emoji = "🔥" if s >= 7 else "✨" if s >= 3 else "💪"
+            streak_color = PALETTE["danger"] if s >= 7 else PALETTE["accent"]
+            
+            tk.Label(streak_frame, text=f"{emoji} {s}d", font=f_small,
+                     bg=PALETTE["card"], fg=streak_color).pack()
 
-        rm = tk.Label(row, text="\u2715", font=f_small, bg=PALETTE["card"],
-                      fg=PALETTE["line"], cursor="hand2")
-        rm.pack(side="right", padx=10)
-        rm.bind("<Button-1>", lambda _e: confirm_delete(kind, item))
-        rm.bind("<Enter>", lambda _e: rm.config(fg=PALETTE["danger"]))
-        rm.bind("<Leave>", lambda _e: rm.config(fg=PALETTE["line"]))
+        # Delete button with hover effects
+        delete_frame = tk.Frame(row, bg=PALETTE["card"])
+        delete_frame.pack(side="right", padx=8)
+        
+        delete_btn = tk.Label(delete_frame, text="✕", font=f_small, 
+                           bg=PALETTE["card"], fg=PALETTE["muted"],
+                           cursor="hand2", padx=6, pady=4)
+        delete_btn.pack()
+        
+        def on_delete_enter(e):
+            delete_btn.configure(bg=PALETTE["danger_soft"], fg=PALETTE["danger"])
+        
+        def on_delete_leave(e):
+            delete_btn.configure(bg=PALETTE["card"], fg=PALETTE["muted"])
+        
+        delete_btn.bind("<Enter>", on_delete_enter)
+        delete_btn.bind("<Leave>", on_delete_leave)
+        delete_btn.bind("<Button-1>", lambda e: confirm_delete(kind, item, row))
+        
+        # Hover effect for the entire row
+        def on_row_enter(e):
+            if not done:
+                row.configure(bg=PALETTE["hover"])
+                name_label.configure(bg=PALETTE["hover"])
+                delete_frame.configure(bg=PALETTE["hover"])
+                delete_btn.configure(bg=PALETTE["hover"])
+        
+        def on_row_leave(e):
+            row.configure(bg=PALETTE["card"])
+            name_label.configure(bg=PALETTE["card"])
+            delete_frame.configure(bg=PALETTE["card"])
+            delete_btn.configure(bg=PALETTE["card"])
+        
+        for widget in (row, name_label, delete_frame):
+            widget.bind("<Enter>", on_row_enter)
+            widget.bind("<Leave>", on_row_leave)
 
     def empty_hint(parent, text):
-        tk.Label(parent, text=text, font=f_small, bg=PALETTE["card"],
-                 fg=PALETTE["muted"], justify="left"
-                 ).pack(anchor="w", padx=14, pady=10)
+        hint_frame = tk.Frame(parent, bg=PALETTE["card"])
+        hint_frame.pack(fill="x", padx=16, pady=14)
+        
+        tk.Label(hint_frame, text=text, font=f_small, bg=PALETTE["card"],
+                 fg=PALETTE["muted"], justify="left", wraplength=500
+                 ).pack(anchor="w")
 
     def day_toggle_row(parent, selected):
-        """A row of Mon–Sun chips. `selected` is a mutable set of weekdays."""
+        """A row of Mon–Sun chips for day selection."""
         frame = tk.Frame(parent, bg=PALETTE["card"])
         chips = []
 
         def paint():
-            for d, chip in enumerate(chips):
+            for d, chip_data in enumerate(chips):
+                chip = chip_data["label"]
+                bg_elem = chip_data["bg"]
                 on = d in selected
-                chip.config(bg=PALETTE["accent"] if on else PALETTE["bg"],
-                            fg="white" if on else PALETTE["muted"])
+                if on:
+                    chip.configure(bg=PALETTE["accent"], fg="white")
+                    bg_elem.configure(bg=PALETTE["accent"])
+                else:
+                    chip.configure(bg=PALETTE["bg"], fg=PALETTE["muted"])
+                    bg_elem.configure(bg=PALETTE["bg"])
 
         def flip(d):
             if d in selected:
@@ -384,47 +473,69 @@ def run_app():
             paint()
 
         for d, name in enumerate(DAY_NAMES):
-            chip = tk.Label(frame, text=name, font=f_chip, padx=7, pady=3,
-                            cursor="hand2")
-            chip.pack(side="left", padx=2)
-            chip.bind("<Button-1>", lambda _e, d=d: flip(d))
-            chips.append(chip)
+            chip_bg = tk.Frame(frame, bg=PALETTE["card"])
+            chip_bg.pack(side="left", padx=2)
+            
+            chip = tk.Label(chip_bg, text=name, font=f_chip, padx=10, pady=5,
+                           cursor="hand2")
+            chip.pack()
+            chip.bind("<Button-1>", lambda e, d=d: flip(d))
+            chips.append({"label": chip, "bg": chip_bg})
+            
+            chip.configure(bg=PALETTE["bg"], fg=PALETTE["muted"])
 
         def preset(days):
             selected.clear()
             selected.update(days)
             paint()
 
+        # Preset buttons
+        preset_frame = tk.Frame(frame, bg=PALETTE["card"])
+        preset_frame.pack(side="left", padx=(14, 0))
+        
         for text, days in (("Every day", ALL_DAYS),
-                           ("Weekdays", [0, 1, 2, 3, 4])):
-            link = tk.Label(frame, text=text, font=f_chip, cursor="hand2",
-                            bg=PALETTE["card"], fg=PALETTE["accent"])
-            link.pack(side="left", padx=(8, 0))
-            link.bind("<Button-1>", lambda _e, days=days: preset(days))
+                          ("Weekdays", [0, 1, 2, 3, 4])):
+            link = tk.Label(preset_frame, text=text, font=f_chip, 
+                           cursor="hand2", bg=PALETTE["card"], 
+                           fg=PALETTE["accent"], padx=6)
+            link.pack(side="left", padx=2)
+            link.bind("<Button-1>", lambda e, days=days: preset(days))
+            
+            # Underline on hover
+            def on_enter(e, l=link):
+                l.configure(font=(base_family, 8, "bold underline"))
+            
+            def on_leave(e, l=link):
+                l.configure(font=(base_family, 8, "bold"))
+            
+            link.bind("<Enter>", on_enter)
+            link.bind("<Leave>", on_leave)
 
         paint()
         return frame
 
     def add_bar(parent, kind, with_time):
         bar = tk.Frame(parent, bg=PALETTE["card"])
-        bar.pack(fill="x", padx=8, pady=(8, 0 if with_time else 8))
+        bar.pack(fill="x", padx=10, pady=(10, 0 if with_time else 10))
 
         time_entry = None
         selected_days = set()
+        
         if with_time:
-            time_entry = tk.Entry(bar, width=6, font=f_item, relief="flat",
-                                  bg=PALETTE["bg"], fg=PALETTE["ink"],
-                                  insertbackground=PALETTE["ink"])
-            time_entry.pack(side="left", ipady=4, padx=(4, 6))
+            time_entry = tk.Entry(bar, width=7, font=f_item, relief="flat",
+                                 bg=PALETTE["bg"], fg=PALETTE["ink"],
+                                 insertbackground=PALETTE["ink"])
+            time_entry.pack(side="left", ipady=6, padx=(10, 8))
             _placeholder(time_entry, "07:00")
-            selected_days.add(view_day[0])  # default to the day being viewed
+            selected_days.add(view_day[0])
 
         name_entry = tk.Entry(bar, font=f_item, relief="flat",
                               bg=PALETTE["bg"], fg=PALETTE["ink"],
                               insertbackground=PALETTE["ink"])
-        name_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(4, 6))
+        name_entry.pack(side="left", fill="both", expand=True, 
+                       ipady=6, padx=(10, 8))
         _placeholder(name_entry,
-                     "Add a schedule item…" if with_time else "Add a habit…")
+                    "Add a schedule item…" if with_time else "Add a habit…")
 
         def submit(_e=None):
             name = name_entry.get().strip()
@@ -438,7 +549,7 @@ def run_app():
             days = sorted(selected_days) if with_time else None
             if with_time and not days:
                 messagebox.showinfo("Pick a day",
-                                    "Select at least one day for this item.")
+                                  "Select at least one day for this item.")
                 return
             store.add(kind, name, time, days)
             rebuild()
@@ -447,75 +558,129 @@ def run_app():
         if time_entry:
             time_entry.bind("<Return>", submit)
 
-        tk.Button(bar, text="Add", command=submit, font=f_small,
+        add_btn = tk.Button(bar, text="+ Add", command=submit, font=f_small,
                   bg=PALETTE["accent"], fg="white",
                   activebackground=PALETTE["accent_dark"],
-                  activeforeground="white", relief="flat", padx=14, pady=4,
-                  cursor="hand2").pack(side="right", padx=4)
+                  activeforeground="white", relief="flat", 
+                  padx=16, pady=6, cursor="hand2")
+        add_btn.pack(side="right", padx=6)
+        
+        # Hover effect for add button
+        def on_enter(e):
+            add_btn.configure(bg=PALETTE["accent_dark"])
+        
+        def on_leave(e):
+            add_btn.configure(bg=PALETTE["accent"])
+        
+        add_btn.bind("<Enter>", on_enter)
+        add_btn.bind("<Leave>", on_leave)
 
         if with_time:
             day_toggle_row(parent, selected_days).pack(
-                anchor="w", padx=12, pady=(4, 10))
+                anchor="w", padx=14, pady=(6, 12))
 
     # ---- sections ----------------------------------------------------------
     def build_sections():
         for w in body.winfo_children():
             w.destroy()
 
-        # Habits — apply every day
-        tk.Label(body, text="Habits", font=f_section, bg=PALETTE["bg"],
-                 fg=PALETTE["ink"]).pack(anchor="w", pady=(12, 4))
-        habits_card = tk.Frame(body, bg=PALETTE["card"], highlightthickness=1,
-                               highlightbackground=PALETTE["line"])
+        # Habits section
+        habits_header = tk.Frame(body, bg=PALETTE["bg"])
+        habits_header.pack(fill="x", pady=(16, 6))
+        
+        tk.Label(habits_header, text="Habits", font=f_section, 
+                bg=PALETTE["bg"], fg=PALETTE["ink"]).pack(side="left")
+        
+        habits_count = len(store.data["habits"])
+        if habits_count > 0:
+            tk.Label(habits_header, text=f"{habits_count} habit{'s' if habits_count > 1 else ''}", 
+                    font=f_small, bg=PALETTE["bg"], 
+                    fg=PALETTE["muted"]).pack(side="left", padx=(8, 0))
+        
+        habits_card = tk.Frame(body, bg=PALETTE["card"], 
+                              highlightthickness=1,
+                              highlightbackground=PALETTE["line"])
         habits_card.pack(fill="x")
+        
         habits = store.data["habits"]
         if not habits:
-            empty_hint(habits_card, "No habits yet — add your first one below.")
+            empty_hint(habits_card, 
+                      "No habits yet. Add your first daily habit below\nto start building better routines.")
         for item in habits:
             item_row(habits_card, "habits", item, checkable=True)
         add_bar(habits_card, "habits", with_time=False)
 
-        # Schedule — per-day, with a day switcher
+        # Schedule section
         sched_head = tk.Frame(body, bg=PALETTE["bg"])
-        sched_head.pack(fill="x", pady=(16, 4))
+        sched_head.pack(fill="x", pady=(20, 6))
+        
         tk.Label(sched_head, text="Schedule", font=f_section,
                  bg=PALETTE["bg"], fg=PALETTE["ink"]).pack(side="left")
 
         today_wd = dt.date.today().weekday()
         day_bar = tk.Frame(sched_head, bg=PALETTE["bg"])
         day_bar.pack(side="right")
+        
         for d, name in enumerate(DAY_NAMES):
             active = d == view_day[0]
-            lbl = name + (" \u00b7 today" if d == today_wd and active else "")
-            chip = tk.Label(day_bar, text=lbl, font=f_chip, padx=8, pady=3,
-                            cursor="hand2",
-                            bg=PALETTE["ink"] if active else PALETTE["bg"],
-                            fg="white" if active else PALETTE["muted"])
-            chip.pack(side="left", padx=1)
+            is_today = d == today_wd
+            
+            chip_bg = tk.Frame(day_bar, bg=PALETTE["bg"])
+            chip_bg.pack(side="left", padx=1)
+            
+            display_text = name
+            if is_today:
+                display_text += " · today"
+            
+            chip = tk.Label(chip_bg, text=display_text, font=f_chip, 
+                           padx=10, pady=5, cursor="hand2",
+                           bg=PALETTE["ink"] if active else PALETTE["bg"],
+                           fg="white" if active else PALETTE["muted"])
+            chip.pack()
 
-            def switch(_e, d=d):
+            def switch(e, d=d):
                 view_day[0] = d
                 rebuild()
+            
             chip.bind("<Button-1>", switch)
+            
+            # Hover effects
+            def on_enter(e, c=chip, a=active):
+                if not a:
+                    c.configure(bg="#e0e0e5")
+            
+            def on_leave(e, c=chip, a=active):
+                if not a:
+                    c.configure(bg=PALETTE["bg"])
+            
+            chip.bind("<Enter>", on_enter)
+            chip.bind("<Leave>", on_leave)
 
-        sched_card = tk.Frame(body, bg=PALETTE["card"], highlightthickness=1,
-                              highlightbackground=PALETTE["line"])
-        sched_card.pack(fill="x", pady=(0, 16))
+        sched_card = tk.Frame(body, bg=PALETTE["card"], 
+                             highlightthickness=1,
+                             highlightbackground=PALETTE["line"])
+        sched_card.pack(fill="x", pady=(0, 20))
 
         viewing_today = view_day[0] == today_wd
         if not viewing_today:
-            tk.Label(sched_card,
-                     text=f"Planning {DAY_NAMES[view_day[0]]} — "
-                          "items can only be checked off on the day itself.",
-                     font=f_small, bg=PALETTE["card"], fg=PALETTE["muted"]
-                     ).pack(anchor="w", padx=14, pady=(10, 0))
+            info_frame = tk.Frame(sched_card, bg=PALETTE["accent_soft"])
+            info_frame.pack(fill="x", padx=12, pady=(12, 6))
+            
+            tk.Label(info_frame,
+                     text=f"📅 Planning for {DAY_NAMES[view_day[0]]} — "
+                          "items can only be checked off on the day itself",
+                     font=f_small, bg=PALETTE["accent_soft"], 
+                     fg=PALETTE["accent"],
+                     padx=12, pady=8).pack(anchor="w")
 
         items = [i for i in store.data["schedule"]
                  if view_day[0] in (i.get("days") or ALL_DAYS)]
+        
         if not items:
             empty_hint(sched_card,
-                       f"Nothing planned for {DAY_NAMES[view_day[0]]} yet.\n"
-                       "Add items below and pick which days they repeat on.")
+                      f"No items scheduled for {DAY_NAMES[view_day[0]]}.\n"
+                      "Add items below and choose which days they repeat on.")
+        
         for item in items:
             item_row(sched_card, "schedule", item, checkable=viewing_today)
         add_bar(sched_card, "schedule", with_time=True)
@@ -525,14 +690,14 @@ def run_app():
         dp = store.discipline_percent()
         today_value.config(text=f"{tp:.0f}%")
         disc_value.config(text=f"{dp:.0f}%")
-        root.after(10, lambda: (draw_bar(today_bar, tp), draw_bar(disc_bar, dp)))
+        root.after(50, lambda: (draw_bar(today_bar, tp), draw_bar(disc_bar, dp)))
 
     def rebuild():
         build_sections()
         refresh_stats()
 
     rebuild()
-    root.after(120, refresh_stats)  # redraw bars once geometry is final
+    root.after(200, refresh_stats)  # Redraw bars once geometry is final
     root.mainloop()
 
 
