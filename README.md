@@ -2,6 +2,8 @@
 
 A clean, lightweight habit and schedule tracker that runs as a desktop app on Ubuntu (and any Linux with Python 3). No accounts, no internet, no external dependencies — your data stays in a single JSON file on your machine.
 
+![App screenshot](screenshot.png)
+
 ## Features
 
 - **Habits** — add any habit and check it off each day.

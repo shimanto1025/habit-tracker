@@ -12,6 +12,7 @@ DATA_DIR = os.path.join(
 )
 DATA_FILE = os.path.join(DATA_DIR, "data.json")
 DISCIPLINE_WINDOW_DAYS = 30  # discipline % is measured over the last 30 days
+MASTERY_STREAK_DAYS = 21  # consecutive days to master a habit
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 ALL_DAYS = list(range(7))
@@ -26,7 +27,7 @@ class Store:
 
     def __init__(self, path=DATA_FILE):
         self.path = path
-        self.data = {"habits": [], "schedule": [], "next_id": 1}
+        self.data = {"habits": [], "schedule": [], "next_id": 1, "mastered": []}
         self.load()
 
     # -- persistence ---------------------------------------------------------
@@ -35,7 +36,10 @@ class Store:
             with open(self.path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
-                self.data.update(loaded)
+                # Ensure all keys exist
+                for key in ["habits", "schedule", "next_id", "mastered"]:
+                    if key in loaded:
+                        self.data[key] = loaded[key]
         except (FileNotFoundError, json.JSONDecodeError):
             pass
 
@@ -66,6 +70,8 @@ class Store:
             "days": days if days is not None else ALL_DAYS[:],
             "created": today_str(),
             "done": [],  # list of ISO dates on which it was completed
+            "mastered": False,
+            "mastered_date": None,
         }
         self.data["next_id"] += 1
         self._items(kind).append(item)
@@ -86,16 +92,47 @@ class Store:
                     item["done"].remove(d)
                 else:
                     item["done"].append(d)
+                
+                # Check for mastery
+                self._check_mastery(item, kind)
                 self.save()
                 return d in item["done"]
         return False
+
+    def _check_mastery(self, item, kind):
+        """Check if an item has reached mastery level."""
+        if item.get("mastered"):
+            return
+        
+        if kind == "habits" or (kind == "schedule" and item.get("days") == ALL_DAYS):
+            streak = self.streak(item)
+            if streak >= MASTERY_STREAK_DAYS:
+                item["mastered"] = True
+                item["mastered_date"] = today_str()
+    
+    def get_mastered_items(self):
+        """Get all items that have been mastered."""
+        mastered = []
+        for kind in ["habits", "schedule"]:
+            for item in self._items(kind):
+                if item.get("mastered"):
+                    mastered.append((kind, item))
+        return mastered
+    
+    def get_active_items(self):
+        """Get all non-mastered items."""
+        active = []
+        for kind in ["habits", "schedule"]:
+            for item in self._items(kind):
+                if not item.get("mastered"):
+                    active.append((kind, item))
+        return active
 
     def is_done(self, item, date=None):
         return today_str(date) in item["done"]
 
     def is_scheduled(self, item, date=None):
-        """Is this item planned for the given date's weekday?
-        Items saved before day support (no "days" key) apply every day."""
+        """Is this item planned for the given date's weekday?"""
         days = item.get("days")
         if not days:
             return True
@@ -116,12 +153,7 @@ class Store:
         return 100.0 * done / len(items)
 
     def discipline_percent(self, date=None):
-        """Completion rate over the last 30 days, across every item.
-
-        Only days on which an item was actually scheduled count as possible,
-        and items only count from their creation date (so a habit added
-        yesterday isn't punished for the previous 29 days).
-        """
+        """Completion rate over the last 30 days, across every item."""
         end = date or dt.date.today()
         start = end - dt.timedelta(days=DISCIPLINE_WINDOW_DAYS - 1)
         possible = 0
@@ -144,13 +176,10 @@ class Store:
         return 100.0 * completed / possible
 
     def streak(self, item, date=None):
-        """Consecutive *scheduled* days completed, ending today (or the most
-        recent scheduled day if today isn't checked yet). Days on which the
-        item wasn't scheduled don't break the streak — they're skipped."""
+        """Consecutive *scheduled* days completed, ending today."""
         d = date or dt.date.today()
         done = set(item["done"])
         created = dt.date.fromisoformat(item.get("created", d.isoformat()))
-        # today may legitimately be unfinished; start from the last relevant day
         if self.is_scheduled(item, d) and d.isoformat() not in done:
             d -= dt.timedelta(days=1)
         count = 0
@@ -163,6 +192,29 @@ class Store:
             d -= dt.timedelta(days=1)
         return count
 
+    def get_history(self, days=30, date=None):
+        """Get completion history for the last N days."""
+        end = date or dt.date.today()
+        start = end - dt.timedelta(days=days - 1)
+        
+        history = {}
+        d = start
+        while d <= end:
+            date_str = d.isoformat()
+            items_for_day = self.items_for(d)
+            done_items = [i for i in items_for_day if self.is_done(i, d)]
+            history[date_str] = {
+                "date": date_str,
+                "weekday": d.weekday(),
+                "total": len(items_for_day),
+                "completed": len(done_items),
+                "percent": (len(done_items) / len(items_for_day) * 100) if items_for_day else 0,
+                "items": [{"name": i["name"], "done": i in done_items} for i in items_for_day]
+            }
+            d += dt.timedelta(days=1)
+        
+        return history
+
 
 # ----------------------------------------------------------------------------
 # GUI
@@ -173,14 +225,18 @@ PALETTE = {
     "card": "#ffffff",
     "ink": "#1a1a2e",
     "muted": "#8e8e98",
-    "accent": "#4a90d9",       # smooth blue
+    "accent": "#4a90d9",
     "accent_dark": "#357abd",
     "accent_soft": "#e8f0fe",
+    "success": "#27ae60",
+    "success_soft": "#e8f8f0",
+    "mastery": "#f39c12",
+    "mastery_soft": "#fef5e7",
     "danger": "#e74c3c",
     "danger_soft": "#fde8e5",
     "line": "#e8e8ec",
     "bar_bg": "#e8e8ec",
-    "shadow": "#d0d0d0",       # Fixed: removed alpha channel
+    "shadow": "#d0d0d0",
     "hover": "#f4f6f8",
 }
 
@@ -188,15 +244,16 @@ PALETTE = {
 def run_app():
     import tkinter as tk
     from tkinter import font as tkfont
-    from tkinter import messagebox
+    from tkinter import messagebox, ttk
 
     store = Store()
-    view_day = [dt.date.today().weekday()]  # which weekday the schedule shows
+    view_day = [dt.date.today().weekday()]
+    current_view = ["habits"]  # "habits", "mastered", "history"
 
     root = tk.Tk()
     root.title("Habit Tracker")
-    root.geometry("780x680")
-    root.minsize(640, 540)
+    root.geometry("820x720")
+    root.minsize(680, 600)
     root.configure(bg=PALETTE["bg"])
 
     base_family = "DejaVu Sans"
@@ -208,6 +265,7 @@ def run_app():
     f_item_done = tkfont.Font(family=base_family, size=11, overstrike=1)
     f_small = tkfont.Font(family=base_family, size=9)
     f_chip = tkfont.Font(family=base_family, size=8, weight="bold")
+    f_mastery = tkfont.Font(family=base_family, size=10, weight="bold")
 
     # ---- header ------------------------------------------------------------
     header = tk.Frame(root, bg=PALETTE["bg"])
@@ -219,40 +277,86 @@ def run_app():
                          font=f_small, bg=PALETTE["bg"], fg=PALETTE["muted"])
     date_label.pack(side="right", pady=8)
 
-    # ---- stat cards with border effect -------------------------------------
+    # ---- navigation tabs ---------------------------------------------------
+    nav = tk.Frame(root, bg=PALETTE["bg"])
+    nav.pack(fill="x", padx=24, pady=(0, 12))
+    
+    def create_nav_button(text, view_name):
+        btn = tk.Button(nav, text=text, font=f_chip, relief="flat",
+                       bg=PALETTE["bg"], fg=PALETTE["muted"],
+                       activebackground=PALETTE["accent_soft"],
+                       activeforeground=PALETTE["accent"],
+                       cursor="hand2", padx=16, pady=6)
+        btn.pack(side="left", padx=(0, 8))
+        
+        def switch_view():
+            for b in nav_buttons:
+                b.configure(bg=PALETTE["bg"], fg=PALETTE["muted"])
+            btn.configure(bg=PALETTE["accent"], fg="white")
+            current_view[0] = view_name
+            rebuild()
+        
+        btn.configure(command=switch_view)
+        return btn
+    
+    nav_buttons = []
+    nav_buttons.append(create_nav_button("📋 Habits & Schedule", "habits"))
+    nav_buttons.append(create_nav_button("🏆 Mastered", "mastered"))
+    nav_buttons.append(create_nav_button("📊 History", "history"))
+    
+    # Set initial active button
+    nav_buttons[0].configure(bg=PALETTE["accent"], fg="white")
+
+    # ---- stat cards --------------------------------------------------------
     stats = tk.Frame(root, bg=PALETTE["bg"])
     stats.pack(fill="x", padx=24, pady=(0, 12))
-    stats.columnconfigure((0, 1), weight=1, uniform="stat")
+    stats.columnconfigure((0, 1, 2), weight=1, uniform="stat")
 
     def make_stat_card(parent, col, title):
-        # Outer frame for shadow/border effect
         outer = tk.Frame(parent, bg=PALETTE["shadow"])
         outer.grid(row=0, column=col, sticky="nsew",
-                  padx=(0, 12) if col == 0 else (12, 0), pady=2)
+                  padx=(0, 8) if col < 2 else (8, 0) if col == 2 else (8, 8), pady=2)
         
         card = tk.Frame(outer, bg=PALETTE["card"], highlightthickness=1,
                        highlightbackground=PALETTE["line"])
         card.pack(fill="both", expand=True, padx=2, pady=2)
         
         tk.Label(card, text=title, font=f_label, bg=PALETTE["card"],
-                 fg=PALETTE["muted"]).pack(anchor="w", padx=16, pady=(14, 0))
+                 fg=PALETTE["muted"]).pack(anchor="w", padx=14, pady=(12, 0))
         value = tk.Label(card, text="0%", font=f_stat, bg=PALETTE["card"],
                          fg=PALETTE["ink"])
-        value.pack(anchor="w", padx=16)
+        value.pack(anchor="w", padx=14)
         bar = tk.Canvas(card, height=6, bg=PALETTE["bar_bg"],
                        highlightthickness=0)
-        bar.pack(fill="x", padx=16, pady=(8, 16))
+        bar.pack(fill="x", padx=14, pady=(6, 14))
         return value, bar
 
-    today_value, today_bar = make_stat_card(stats, 0, "TODAY'S COMPLETION")
-    disc_value, disc_bar = make_stat_card(stats, 1, "DISCIPLINE · LAST 30 DAYS")
+    today_value, today_bar = make_stat_card(stats, 0, "TODAY")
+    disc_value, disc_bar = make_stat_card(stats, 1, "DISCIPLINE")
+    
+    # Mastery count card
+    outer = tk.Frame(stats, bg=PALETTE["shadow"])
+    outer.grid(row=0, column=2, sticky="nsew", padx=(8, 0), pady=2)
+    
+    mastery_card = tk.Frame(outer, bg=PALETTE["card"], highlightthickness=1,
+                   highlightbackground=PALETTE["line"])
+    mastery_card.pack(fill="both", expand=True, padx=2, pady=2)
+    
+    tk.Label(mastery_card, text="MASTERED", font=f_label, bg=PALETTE["card"],
+             fg=PALETTE["muted"]).pack(anchor="w", padx=14, pady=(12, 0))
+    mastery_value = tk.Label(mastery_card, text="0", font=f_stat, bg=PALETTE["card"],
+                     fg=PALETTE["ink"])
+    mastery_value.pack(anchor="w", padx=14)
+    
+    mastery_subtitle = tk.Label(mastery_card, text="skills mastered", 
+                               font=f_small, bg=PALETTE["card"],
+                               fg=PALETTE["muted"])
+    mastery_subtitle.pack(anchor="w", padx=14, pady=(0, 14))
 
-    def draw_bar(bar, percent):
+    def draw_bar(bar, percent, color=None):
         bar.delete("all")
         bar.update_idletasks()
         w = max(bar.winfo_width(), 1)
-        
-        # Simple animated bar
         target_width = w * percent / 100.0
         steps = 15
         
@@ -260,17 +364,15 @@ def run_app():
             if step <= steps:
                 bar.delete("all")
                 current = target_width * step / steps
-                # Background
                 bar.create_rectangle(0, 0, w, 8, fill=PALETTE["bar_bg"], width=0)
-                # Progress
                 bar.create_rectangle(0, 0, current, 8,
-                                   fill=PALETTE["accent"], width=0)
+                                   fill=color or PALETTE["accent"], width=0)
                 bar.after(20, lambda: animate_bar(step + 1))
             else:
                 bar.delete("all")
                 bar.create_rectangle(0, 0, w, 8, fill=PALETTE["bar_bg"], width=0)
                 bar.create_rectangle(0, 0, target_width, 8,
-                                   fill=PALETTE["accent"], width=0)
+                                   fill=color or PALETTE["accent"], width=0)
         
         animate_bar()
 
@@ -292,7 +394,6 @@ def run_app():
     body.bind("<Configure>", on_body_configure)
     canvas.bind("<Configure>", on_body_configure)
 
-    # Smooth scrolling
     def on_mousewheel(event):
         if event.num == 4 or event.delta > 0:
             canvas.yview_scroll(-3, "units")
@@ -321,7 +422,7 @@ def run_app():
         entry.bind("<FocusIn>", on_focus_in)
         entry.bind("<FocusOut>", on_focus_out)
 
-    def confirm_delete(kind, item, parent_frame=None):
+    def confirm_delete(kind, item):
         if messagebox.askyesno("Remove item",
                                f"Remove '{item['name']}' and its history?\n\n"
                                "This action cannot be undone."):
@@ -338,13 +439,40 @@ def run_app():
             return "Weekend"
         return "·".join(DAY_NAMES[d] for d in days)
 
-    def item_row(parent, kind, item, checkable):
+    def mastery_progress_bar(parent, item):
+        """Show progress towards mastery (21 days)."""
+        streak = store.streak(item)
+        progress = min(streak / MASTERY_STREAK_DAYS, 1.0)
+        
+        progress_frame = tk.Frame(parent, bg=PALETTE["card"])
+        progress_frame.pack(side="left", padx=8)
+        
+        # Progress bar background
+        bar_frame = tk.Frame(progress_frame, bg=PALETTE["bar_bg"], 
+                            width=60, height=4)
+        bar_frame.pack(side="left", pady=2)
+        bar_frame.pack_propagate(False)
+        
+        # Progress fill
+        fill_width = int(60 * progress)
+        fill = tk.Frame(bar_frame, bg=PALETTE["mastery"], width=fill_width, height=4)
+        fill.place(x=0, y=0)
+        
+        # Progress text
+        tk.Label(progress_frame, text=f"{streak}/{MASTERY_STREAK_DAYS}d", 
+                font=("DejaVu Sans", 7), bg=PALETTE["card"], 
+                fg=PALETTE["mastery"]).pack(side="left", padx=(4, 0))
+        
+        return progress_frame
+
+    def item_row(parent, kind, item, checkable, show_mastery=False):
         row = tk.Frame(parent, bg=PALETTE["card"])
         row.pack(fill="x", padx=8, pady=2)
 
         done = checkable and store.is_done(item)
+        mastered = item.get("mastered", False)
 
-        if checkable:
+        if checkable and not mastered:
             var = tk.BooleanVar(value=done)
 
             def on_toggle():
@@ -357,39 +485,57 @@ def run_app():
                            highlightthickness=0, bd=0)
             check.pack(side="left", padx=(8, 4), pady=10)
         else:
-            tk.Label(row, text="•", bg=PALETTE["card"],
-                     fg=PALETTE["line"], font=f_item).pack(side="left", 
-                                                            padx=(14, 10), 
-                                                            pady=10)
+            # Show trophy for mastered items
+            icon = "🏆" if mastered else "•"
+            color = PALETTE["mastery"] if mastered else PALETTE["line"]
+            tk.Label(row, text=icon, bg=PALETTE["card"],
+                     fg=color, font=f_item).pack(side="left", 
+                                                  padx=(14, 10), pady=10)
 
-        # Time badge for schedule items
+        # Time badge
         if item.get("time"):
-            time_frame = tk.Frame(row, 
-                                bg=PALETTE["accent_soft"] if not done else PALETTE["bg"])
+            if mastered:
+                time_bg = PALETTE["mastery_soft"]
+                time_fg = PALETTE["mastery"]
+            else:
+                time_bg = PALETTE["accent_soft"] if not done else PALETTE["bg"]
+                time_fg = PALETTE["accent"] if not done else PALETTE["muted"]
+            
+            time_frame = tk.Frame(row, bg=time_bg)
             time_frame.pack(side="left", padx=(0, 10))
             
             tk.Label(time_frame, text=item["time"], font=f_small, 
-                     bg=time_frame.cget("bg"),
-                     fg=PALETTE["accent"] if not done else PALETTE["muted"],
-                     padx=8, pady=3).pack()
+                     bg=time_bg, fg=time_fg, padx=8, pady=3).pack()
 
         # Item name
+        if mastered:
+            name_color = PALETTE["mastery"]
+            name_font = f_mastery
+        else:
+            name_color = PALETTE["muted"] if done else PALETTE["ink"]
+            name_font = f_item_done if done else f_item
+        
         name_label = tk.Label(row, text=item["name"],
-                 font=f_item_done if done else f_item,
+                 font=name_font,
                  bg=PALETTE["card"],
-                 fg=PALETTE["muted"] if done else PALETTE["ink"],
+                 fg=name_color,
                  anchor="w")
         name_label.pack(side="left", fill="both", expand=True, padx=4)
 
-        # Days summary badge
+        # Days summary
         ds = days_summary(item)
         if ds:
-            days_frame = tk.Frame(row, bg=PALETTE["bg"])
+            days_frame = tk.Frame(row, bg=PALETTE["bg"] if not mastered else PALETTE["mastery_soft"])
             days_frame.pack(side="left", padx=4)
             
             tk.Label(days_frame, text=ds, font=f_chip, 
-                     bg=PALETTE["bg"],
-                     fg=PALETTE["muted"], padx=8, pady=3).pack()
+                     bg=days_frame.cget("bg"),
+                     fg=PALETTE["muted"] if not mastered else PALETTE["mastery"], 
+                     padx=8, pady=3).pack()
+
+        # Mastery progress bar (only for non-mastered items)
+        if show_mastery and not mastered:
+            mastery_progress_bar(row, item)
 
         # Streak indicator
         s = store.streak(item)
@@ -397,13 +543,36 @@ def run_app():
             streak_frame = tk.Frame(row, bg=PALETTE["card"])
             streak_frame.pack(side="left", padx=4)
             
-            emoji = "🔥" if s >= 7 else "✨" if s >= 3 else "💪"
-            streak_color = PALETTE["danger"] if s >= 7 else PALETTE["accent"]
+            if mastered:
+                emoji = "👑"
+                streak_color = PALETTE["mastery"]
+            elif s >= 14:
+                emoji = "🔥"
+                streak_color = PALETTE["danger"]
+            elif s >= 7:
+                emoji = "✨"
+                streak_color = PALETTE["mastery"]
+            elif s >= 3:
+                emoji = "💪"
+                streak_color = PALETTE["accent"]
+            else:
+                emoji = "📌"
+                streak_color = PALETTE["muted"]
             
             tk.Label(streak_frame, text=f"{emoji} {s}d", font=f_small,
                      bg=PALETTE["card"], fg=streak_color).pack()
 
-        # Delete button with hover effects
+        # Mastered date
+        if mastered and item.get("mastered_date"):
+            mastered_date = tk.Frame(row, bg=PALETTE["card"])
+            mastered_date.pack(side="left", padx=4)
+            
+            date_str = dt.date.fromisoformat(item["mastered_date"]).strftime("%d %b")
+            tk.Label(mastered_date, text=f"Mastered: {date_str}", 
+                    font=("DejaVu Sans", 7), bg=PALETTE["card"],
+                    fg=PALETTE["success"]).pack()
+
+        # Delete button
         delete_frame = tk.Frame(row, bg=PALETTE["card"])
         delete_frame.pack(side="right", padx=8)
         
@@ -420,11 +589,11 @@ def run_app():
         
         delete_btn.bind("<Enter>", on_delete_enter)
         delete_btn.bind("<Leave>", on_delete_leave)
-        delete_btn.bind("<Button-1>", lambda e: confirm_delete(kind, item, row))
+        delete_btn.bind("<Button-1>", lambda e: confirm_delete(kind, item))
         
-        # Hover effect for the entire row
+        # Hover effect
         def on_row_enter(e):
-            if not done:
+            if not done and not mastered:
                 row.configure(bg=PALETTE["hover"])
                 name_label.configure(bg=PALETTE["hover"])
                 delete_frame.configure(bg=PALETTE["hover"])
@@ -489,7 +658,6 @@ def run_app():
             selected.update(days)
             paint()
 
-        # Preset buttons
         preset_frame = tk.Frame(frame, bg=PALETTE["card"])
         preset_frame.pack(side="left", padx=(14, 0))
         
@@ -501,7 +669,6 @@ def run_app():
             link.pack(side="left", padx=2)
             link.bind("<Button-1>", lambda e, days=days: preset(days))
             
-            # Underline on hover
             def on_enter(e, l=link):
                 l.configure(font=(base_family, 8, "bold underline"))
             
@@ -565,7 +732,6 @@ def run_app():
                   padx=16, pady=6, cursor="hand2")
         add_btn.pack(side="right", padx=6)
         
-        # Hover effect for add button
         def on_enter(e):
             add_btn.configure(bg=PALETTE["accent_dark"])
         
@@ -579,21 +745,191 @@ def run_app():
             day_toggle_row(parent, selected_days).pack(
                 anchor="w", padx=14, pady=(6, 12))
 
-    # ---- sections ----------------------------------------------------------
-    def build_sections():
-        for w in body.winfo_children():
-            w.destroy()
+    # ---- history view ------------------------------------------------------
+    def build_history_view():
+        """Build the 30-day history view."""
+        history = store.get_history(30)
+        
+        # Header
+        history_header = tk.Frame(body, bg=PALETTE["bg"])
+        history_header.pack(fill="x", pady=(16, 10))
+        
+        tk.Label(history_header, text="30-Day History", font=f_section, 
+                bg=PALETTE["bg"], fg=PALETTE["ink"]).pack(side="left")
+        
+        tk.Label(history_header, text="Your completion journey", 
+                font=f_small, bg=PALETTE["bg"], 
+                fg=PALETTE["muted"]).pack(side="left", padx=(8, 0))
+        
+        # History grid
+        history_card = tk.Frame(body, bg=PALETTE["card"], 
+                               highlightthickness=1,
+                               highlightbackground=PALETTE["line"])
+        history_card.pack(fill="x")
+        
+        # Legend
+        legend_frame = tk.Frame(history_card, bg=PALETTE["card"])
+        legend_frame.pack(fill="x", padx=16, pady=(12, 6))
+        
+        tk.Label(legend_frame, text="⬤", font=f_small, 
+                bg=PALETTE["card"], fg=PALETTE["success"]).pack(side="left")
+        tk.Label(legend_frame, text="100%", font=f_small, 
+                bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left", padx=(2, 12))
+        
+        tk.Label(legend_frame, text="◐", font=f_small, 
+                bg=PALETTE["card"], fg=PALETTE["accent"]).pack(side="left")
+        tk.Label(legend_frame, text="50-99%", font=f_small, 
+                bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left", padx=(2, 12))
+        
+        tk.Label(legend_frame, text="○", font=f_small, 
+                bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left")
+        tk.Label(legend_frame, text="0-49%", font=f_small, 
+                bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left", padx=(2, 12))
+        
+        # Calendar grid
+        grid_frame = tk.Frame(history_card, bg=PALETTE["card"])
+        grid_frame.pack(fill="x", padx=16, pady=(6, 16))
+        
+        # Day names header
+        for i, day in enumerate(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]):
+            tk.Label(grid_frame, text=day, font=("DejaVu Sans", 7), 
+                    bg=PALETTE["card"], fg=PALETTE["muted"],
+                    width=8).grid(row=0, column=i, padx=1, pady=(0, 4))
+        
+        # Organize history into weeks
+        dates = sorted(history.keys())
+        weeks = []
+        current_week = [None] * 7
+        
+        for date_str in dates:
+            date_obj = dt.date.fromisoformat(date_str)
+            weekday = date_obj.weekday()
+            
+            if weekday == 0 and any(x is not None for x in current_week):
+                weeks.append(current_week)
+                current_week = [None] * 7
+            
+            current_week[weekday] = history[date_str]
+        
+        if any(x is not None for x in current_week):
+            weeks.append(current_week)
+        
+        # Fill grid
+        for week_idx, week in enumerate(weeks):
+            for day_idx, day_data in enumerate(week):
+                if day_data:
+                    percent = day_data["percent"]
+                    
+                    # Color based on completion
+                    if percent >= 100:
+                        bg_color = PALETTE["success"]
+                        fg_color = "white"
+                    elif percent >= 50:
+                        bg_color = PALETTE["accent"]
+                        fg_color = "white"
+                    else:
+                        bg_color = PALETTE["bar_bg"]
+                        fg_color = PALETTE["muted"]
+                    
+                    date_obj = dt.date.fromisoformat(day_data["date"])
+                    day_text = date_obj.strftime("%d")
+                    
+                    cell = tk.Frame(grid_frame, bg=bg_color, width=32, height=32)
+                    cell.grid(row=week_idx + 1, column=day_idx, padx=2, pady=2)
+                    cell.pack_propagate(False)
+                    
+                    tk.Label(cell, text=day_text, font=("DejaVu Sans", 8, "bold"),
+                            bg=bg_color, fg=fg_color).pack(expand=True)
+                    
+                    # Tooltip on hover
+                    def create_tooltip(widget, text):
+                        tooltip = None
+                        
+                        def show_tooltip(event):
+                            nonlocal tooltip
+                            if tooltip:
+                                return
+                            x, y, _, _ = widget.bbox("insert") if hasattr(widget, 'bbox') else (0, 0, 0, 0)
+                            x += widget.winfo_rootx() + 30
+                            y += widget.winfo_rooty() + 30
+                            
+                            tooltip = tk.Toplevel(widget)
+                            tooltip.wm_overrideredirect(True)
+                            tooltip.wm_geometry(f"+{x}+{y}")
+                            
+                            label = tk.Label(tooltip, text=text, 
+                                           justify="left",
+                                           background="#333333", 
+                                           foreground="white",
+                                           relief="solid", borderwidth=1,
+                                           font=("DejaVu Sans", 9),
+                                           padx=8, pady=4)
+                            label.pack()
+                        
+                        def hide_tooltip(event):
+                            nonlocal tooltip
+                            if tooltip:
+                                tooltip.destroy()
+                                tooltip = None
+                        
+                        widget.bind("<Enter>", show_tooltip)
+                        widget.bind("<Leave>", hide_tooltip)
+                    
+                    # Create tooltip text
+                    items_text = "\n".join([f"{'✓' if item['done'] else '○'} {item['name']}" 
+                                           for item in day_data["items"]])
+                    tooltip_text = f"{date_obj.strftime('%A, %d %B')}\n{day_data['completed']}/{day_data['total']} completed\n\n{items_text}"
+                    
+                    create_tooltip(cell, tooltip_text)
+                else:
+                    # Empty cell
+                    cell = tk.Frame(grid_frame, bg=PALETTE["bg"], width=32, height=32)
+                    cell.grid(row=week_idx + 1, column=day_idx, padx=2, pady=2)
 
+    # ---- mastered view -----------------------------------------------------
+    def build_mastered_view():
+        """Build the mastered items view."""
+        mastered = store.get_mastered_items()
+        
+        # Header
+        mastered_header = tk.Frame(body, bg=PALETTE["bg"])
+        mastered_header.pack(fill="x", pady=(16, 6))
+        
+        tk.Label(mastered_header, text="Mastered Skills", font=f_section, 
+                bg=PALETTE["bg"], fg=PALETTE["ink"]).pack(side="left")
+        
+        if mastered:
+            tk.Label(mastered_header, text=f"{len(mastered)} skills mastered", 
+                    font=f_small, bg=PALETTE["bg"], 
+                    fg=PALETTE["success"]).pack(side="left", padx=(8, 0))
+        
+        mastered_card = tk.Frame(body, bg=PALETTE["card"], 
+                               highlightthickness=1,
+                               highlightbackground=PALETTE["line"])
+        mastered_card.pack(fill="x")
+        
+        if not mastered:
+            empty_hint(mastered_card, 
+                      "No skills mastered yet.\n\n"
+                      "Complete a habit for 21 consecutive days to master it!\n"
+                      "Keep pushing — you're building lasting habits. 💪")
+        else:
+            for kind, item in mastered:
+                item_row(mastered_card, kind, item, checkable=False)
+
+    # ---- build sections ----------------------------------------------------
+    def build_habits_schedule():
+        """Build the main habits and schedule view."""
         # Habits section
         habits_header = tk.Frame(body, bg=PALETTE["bg"])
         habits_header.pack(fill="x", pady=(16, 6))
         
-        tk.Label(habits_header, text="Habits", font=f_section, 
+        tk.Label(habits_header, text="Active Habits", font=f_section, 
                 bg=PALETTE["bg"], fg=PALETTE["ink"]).pack(side="left")
         
-        habits_count = len(store.data["habits"])
-        if habits_count > 0:
-            tk.Label(habits_header, text=f"{habits_count} habit{'s' if habits_count > 1 else ''}", 
+        active_habits = [item for item in store.data["habits"] if not item.get("mastered")]
+        if active_habits:
+            tk.Label(habits_header, text=f"{len(active_habits)} active", 
                     font=f_small, bg=PALETTE["bg"], 
                     fg=PALETTE["muted"]).pack(side="left", padx=(8, 0))
         
@@ -602,12 +938,14 @@ def run_app():
                               highlightbackground=PALETTE["line"])
         habits_card.pack(fill="x")
         
-        habits = store.data["habits"]
-        if not habits:
+        if not active_habits:
             empty_hint(habits_card, 
-                      "No habits yet. Add your first daily habit below\nto start building better routines.")
-        for item in habits:
-            item_row(habits_card, "habits", item, checkable=True)
+                      "No active habits. Add your first daily habit below\n"
+                      "to start building better routines.\n\n"
+                      "💡 Tip: Complete a habit for 21 days straight to master it!")
+        
+        for item in active_habits:
+            item_row(habits_card, "habits", item, checkable=True, show_mastery=True)
         add_bar(habits_card, "habits", with_time=False)
 
         # Schedule section
@@ -644,7 +982,6 @@ def run_app():
             
             chip.bind("<Button-1>", switch)
             
-            # Hover effects
             def on_enter(e, c=chip, a=active):
                 if not a:
                     c.configure(bg="#e0e0e5")
@@ -682,22 +1019,40 @@ def run_app():
                       "Add items below and choose which days they repeat on.")
         
         for item in items:
-            item_row(sched_card, "schedule", item, checkable=viewing_today)
+            item_row(sched_card, "schedule", item, checkable=viewing_today, show_mastery=True)
         add_bar(sched_card, "schedule", with_time=True)
+
+    def build_sections():
+        for w in body.winfo_children():
+            w.destroy()
+        
+        if current_view[0] == "habits":
+            build_habits_schedule()
+        elif current_view[0] == "mastered":
+            build_mastered_view()
+        elif current_view[0] == "history":
+            build_history_view()
 
     def refresh_stats():
         tp = store.today_percent()
         dp = store.discipline_percent()
+        mastered_count = len(store.get_mastered_items())
+        
         today_value.config(text=f"{tp:.0f}%")
         disc_value.config(text=f"{dp:.0f}%")
-        root.after(50, lambda: (draw_bar(today_bar, tp), draw_bar(disc_bar, dp)))
+        mastery_value.config(text=str(mastered_count))
+        
+        root.after(50, lambda: (
+            draw_bar(today_bar, tp),
+            draw_bar(disc_bar, dp, PALETTE["success"] if dp >= 80 else None)
+        ))
 
     def rebuild():
         build_sections()
         refresh_stats()
 
     rebuild()
-    root.after(200, refresh_stats)  # Redraw bars once geometry is final
+    root.after(200, refresh_stats)
     root.mainloop()
 
 
