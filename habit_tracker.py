@@ -36,7 +36,6 @@ class Store:
             with open(self.path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
-                # Ensure all keys exist
                 for key in ["habits", "schedule", "next_id", "mastered"]:
                     if key in loaded:
                         self.data[key] = loaded[key]
@@ -69,16 +68,37 @@ class Store:
             "time": time.strip(),
             "days": days if days is not None else ALL_DAYS[:],
             "created": today_str(),
-            "done": [],  # list of ISO dates on which it was completed
+            "done": [],
             "mastered": False,
             "mastered_date": None,
         }
         self.data["next_id"] += 1
         self._items(kind).append(item)
         if kind == "schedule":
-            self._items(kind).sort(key=lambda i: i.get("time") or "99:99")
+            self._items(kind).sort(key=lambda i: self._time_to_minutes(i.get("time", "")))
         self.save()
         return item
+
+    def _time_to_minutes(self, time_str):
+        """Convert time string to minutes for sorting."""
+        if not time_str:
+            return 9999  # Put items without time at the end
+        try:
+            # Handle "HH:MM AM/PM" format
+            parts = time_str.split()
+            time_part = parts[0]
+            period = parts[1] if len(parts) > 1 else "AM"
+            
+            hours, minutes = map(int, time_part.split(":"))
+            
+            if period.upper() == "PM" and hours != 12:
+                hours += 12
+            elif period.upper() == "AM" and hours == 12:
+                hours = 0
+                
+            return hours * 60 + minutes
+        except:
+            return 9999
 
     def remove(self, kind, item_id):
         self.data[kind] = [i for i in self._items(kind) if i["id"] != item_id]
@@ -93,7 +113,6 @@ class Store:
                 else:
                     item["done"].append(d)
                 
-                # Check for mastery
                 self._check_mastery(item, kind)
                 self.save()
                 return d in item["done"]
@@ -248,7 +267,7 @@ def run_app():
 
     store = Store()
     view_day = [dt.date.today().weekday()]
-    current_view = ["habits"]  # "habits", "mastered", "history"
+    current_view = ["habits"]
 
     root = tk.Tk()
     root.title("Habit Tracker")
@@ -266,6 +285,7 @@ def run_app():
     f_small = tkfont.Font(family=base_family, size=9)
     f_chip = tkfont.Font(family=base_family, size=8, weight="bold")
     f_mastery = tkfont.Font(family=base_family, size=10, weight="bold")
+    f_time = tkfont.Font(family=base_family, size=10)
 
     # ---- header ------------------------------------------------------------
     header = tk.Frame(root, bg=PALETTE["bg"])
@@ -304,7 +324,6 @@ def run_app():
     nav_buttons.append(create_nav_button("🏆 Mastered", "mastered"))
     nav_buttons.append(create_nav_button("📊 History", "history"))
     
-    # Set initial active button
     nav_buttons[0].configure(bg=PALETTE["accent"], fg="white")
 
     # ---- stat cards --------------------------------------------------------
@@ -402,6 +421,120 @@ def run_app():
     for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
         root.bind_all(seq, on_mousewheel)
 
+    # ---- Time Picker Component ---------------------------------------------
+    class TimePicker:
+        """Custom time picker with hours, minutes, and AM/PM."""
+        
+        def __init__(self, parent, initial_time="07:00 AM"):
+            self.parent = parent
+            self.time_string = tk.StringVar(value=initial_time)
+            
+            self.frame = tk.Frame(parent, bg=PALETTE["bg"])
+            self.frame.pack(side="left", padx=(10, 8))
+            
+            # Parse initial time
+            parts = initial_time.split()
+            time_part = parts[0] if parts else "07:00"
+            period = parts[1] if len(parts) > 1 else "AM"
+            hours, minutes = time_part.split(":")
+            
+            # Create dropdown container
+            picker_frame = tk.Frame(self.frame, bg=PALETTE["bg"])
+            picker_frame.pack()
+            
+            # Hours dropdown (1-12)
+            self.hours_var = tk.StringVar(value=str(int(hours)))
+            self.hours_menu = ttk.Combobox(picker_frame, 
+                                          textvariable=self.hours_var,
+                                          values=[f"{h:02d}" for h in range(1, 13)],
+                                          width=3,
+                                          font=f_time,
+                                          state="readonly")
+            self.hours_menu.pack(side="left", padx=(0, 2))
+            
+            # Separator
+            tk.Label(picker_frame, text=":", font=f_time,
+                    bg=PALETTE["bg"], fg=PALETTE["ink"]).pack(side="left")
+            
+            # Minutes dropdown (00-55 in steps of 5)
+            self.minutes_var = tk.StringVar(value=f"{int(minutes):02d}")
+            self.minutes_menu = ttk.Combobox(picker_frame,
+                                            textvariable=self.minutes_var,
+                                            values=[f"{m:02d}" for m in range(0, 60, 5)],
+                                            width=3,
+                                            font=f_time,
+                                            state="readonly")
+            self.minutes_menu.pack(side="left", padx=(2, 4))
+            
+            # AM/PM toggle
+            am_pm_frame = tk.Frame(picker_frame, bg=PALETTE["bg"])
+            am_pm_frame.pack(side="left", padx=(4, 0))
+            
+            self.period_var = tk.StringVar(value=period)
+            self.am_btn = tk.Button(am_pm_frame, text="AM", font=("DejaVu Sans", 8),
+                                   relief="flat", width=3, pady=2,
+                                   command=lambda: self.set_period("AM"))
+            self.am_btn.pack(side="left")
+            
+            self.pm_btn = tk.Button(am_pm_frame, text="PM", font=("DejaVu Sans", 8),
+                                   relief="flat", width=3, pady=2,
+                                   command=lambda: self.set_period("PM"))
+            self.pm_btn.pack(side="left")
+            
+            self.update_period_buttons()
+            
+            # Bind updates
+            self.hours_menu.bind("<<ComboboxSelected>>", lambda e: self.update_time())
+            self.minutes_menu.bind("<<ComboboxSelected>>", lambda e: self.update_time())
+            
+            # Style the comboboxes
+            style = ttk.Style()
+            style.configure("TCombobox", 
+                          background=PALETTE["bg"],
+                          fieldbackground=PALETTE["bg"],
+                          selectbackground=PALETTE["accent_soft"],
+                          selectforeground=PALETTE["ink"])
+            
+            # Remove dropdown arrow and make it look cleaner
+            self.hours_menu.configure(justify="center")
+            self.minutes_menu.configure(justify="center")
+        
+        def set_period(self, period):
+            self.period_var.set(period)
+            self.update_period_buttons()
+            self.update_time()
+        
+        def update_period_buttons(self):
+            period = self.period_var.get()
+            if period == "AM":
+                self.am_btn.configure(bg=PALETTE["accent"], fg="white")
+                self.pm_btn.configure(bg=PALETTE["bg"], fg=PALETTE["muted"])
+            else:
+                self.am_btn.configure(bg=PALETTE["bg"], fg=PALETTE["muted"])
+                self.pm_btn.configure(bg=PALETTE["accent"], fg="white")
+        
+        def update_time(self):
+            hours = self.hours_var.get()
+            minutes = self.minutes_var.get()
+            period = self.period_var.get()
+            self.time_string.set(f"{hours}:{minutes} {period}")
+        
+        def get_time(self):
+            """Return the selected time as a string."""
+            return self.time_string.get()
+        
+        def set_time(self, time_str):
+            """Set the time programmatically."""
+            parts = time_str.split()
+            if len(parts) == 2:
+                time_part, period = parts
+                hours, minutes = time_part.split(":")
+                self.hours_var.set(f"{int(hours):02d}")
+                self.minutes_var.set(f"{int(minutes):02d}")
+                self.period_var.set(period)
+                self.update_period_buttons()
+                self.update_time()
+
     # ---- shared widgets ----------------------------------------------------
     def _placeholder(entry, text):
         entry.placeholder = text
@@ -439,6 +572,12 @@ def run_app():
             return "Weekend"
         return "·".join(DAY_NAMES[d] for d in days)
 
+    def format_time_display(time_str):
+        """Format time string for display."""
+        if not time_str:
+            return ""
+        return time_str
+
     def mastery_progress_bar(parent, item):
         """Show progress towards mastery (21 days)."""
         streak = store.streak(item)
@@ -447,18 +586,15 @@ def run_app():
         progress_frame = tk.Frame(parent, bg=PALETTE["card"])
         progress_frame.pack(side="left", padx=8)
         
-        # Progress bar background
         bar_frame = tk.Frame(progress_frame, bg=PALETTE["bar_bg"], 
                             width=60, height=4)
         bar_frame.pack(side="left", pady=2)
         bar_frame.pack_propagate(False)
         
-        # Progress fill
         fill_width = int(60 * progress)
         fill = tk.Frame(bar_frame, bg=PALETTE["mastery"], width=fill_width, height=4)
         fill.place(x=0, y=0)
         
-        # Progress text
         tk.Label(progress_frame, text=f"{streak}/{MASTERY_STREAK_DAYS}d", 
                 font=("DejaVu Sans", 7), bg=PALETTE["card"], 
                 fg=PALETTE["mastery"]).pack(side="left", padx=(4, 0))
@@ -485,14 +621,13 @@ def run_app():
                            highlightthickness=0, bd=0)
             check.pack(side="left", padx=(8, 4), pady=10)
         else:
-            # Show trophy for mastered items
             icon = "🏆" if mastered else "•"
             color = PALETTE["mastery"] if mastered else PALETTE["line"]
             tk.Label(row, text=icon, bg=PALETTE["card"],
                      fg=color, font=f_item).pack(side="left", 
                                                   padx=(14, 10), pady=10)
 
-        # Time badge
+        # Time badge with formatted time
         if item.get("time"):
             if mastered:
                 time_bg = PALETTE["mastery_soft"]
@@ -504,7 +639,9 @@ def run_app():
             time_frame = tk.Frame(row, bg=time_bg)
             time_frame.pack(side="left", padx=(0, 10))
             
-            tk.Label(time_frame, text=item["time"], font=f_small, 
+            # Display formatted time
+            display_time = format_time_display(item["time"])
+            tk.Label(time_frame, text=display_time, font=f_time, 
                      bg=time_bg, fg=time_fg, padx=8, pady=3).pack()
 
         # Item name
@@ -533,7 +670,7 @@ def run_app():
                      fg=PALETTE["muted"] if not mastered else PALETTE["mastery"], 
                      padx=8, pady=3).pack()
 
-        # Mastery progress bar (only for non-mastered items)
+        # Mastery progress bar
         if show_mastery and not mastered:
             mastery_progress_bar(row, item)
 
@@ -685,15 +822,11 @@ def run_app():
         bar = tk.Frame(parent, bg=PALETTE["card"])
         bar.pack(fill="x", padx=10, pady=(10, 0 if with_time else 10))
 
-        time_entry = None
+        time_picker = None
         selected_days = set()
         
         if with_time:
-            time_entry = tk.Entry(bar, width=7, font=f_item, relief="flat",
-                                 bg=PALETTE["bg"], fg=PALETTE["ink"],
-                                 insertbackground=PALETTE["ink"])
-            time_entry.pack(side="left", ipady=6, padx=(10, 8))
-            _placeholder(time_entry, "07:00")
+            time_picker = TimePicker(bar, "07:00 AM")
             selected_days.add(view_day[0])
 
         name_entry = tk.Entry(bar, font=f_item, relief="flat",
@@ -709,10 +842,8 @@ def run_app():
             if name in ("", name_entry.placeholder):
                 return
             time = ""
-            if time_entry:
-                t = time_entry.get().strip()
-                if t and t != time_entry.placeholder:
-                    time = t
+            if time_picker:
+                time = time_picker.get_time()
             days = sorted(selected_days) if with_time else None
             if with_time and not days:
                 messagebox.showinfo("Pick a day",
@@ -722,8 +853,6 @@ def run_app():
             rebuild()
 
         name_entry.bind("<Return>", submit)
-        if time_entry:
-            time_entry.bind("<Return>", submit)
 
         add_btn = tk.Button(bar, text="+ Add", command=submit, font=f_small,
                   bg=PALETTE["accent"], fg="white",
@@ -750,7 +879,6 @@ def run_app():
         """Build the 30-day history view."""
         history = store.get_history(30)
         
-        # Header
         history_header = tk.Frame(body, bg=PALETTE["bg"])
         history_header.pack(fill="x", pady=(16, 10))
         
@@ -761,7 +889,6 @@ def run_app():
                 font=f_small, bg=PALETTE["bg"], 
                 fg=PALETTE["muted"]).pack(side="left", padx=(8, 0))
         
-        # History grid
         history_card = tk.Frame(body, bg=PALETTE["card"], 
                                highlightthickness=1,
                                highlightbackground=PALETTE["line"])
@@ -771,32 +898,27 @@ def run_app():
         legend_frame = tk.Frame(history_card, bg=PALETTE["card"])
         legend_frame.pack(fill="x", padx=16, pady=(12, 6))
         
-        tk.Label(legend_frame, text="⬤", font=f_small, 
-                bg=PALETTE["card"], fg=PALETTE["success"]).pack(side="left")
-        tk.Label(legend_frame, text="100%", font=f_small, 
-                bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left", padx=(2, 12))
+        legends = [
+            ("●", PALETTE["success"], "100%"),
+            ("◐", PALETTE["accent"], "50-99%"),
+            ("○", PALETTE["muted"], "0-49%")
+        ]
         
-        tk.Label(legend_frame, text="◐", font=f_small, 
-                bg=PALETTE["card"], fg=PALETTE["accent"]).pack(side="left")
-        tk.Label(legend_frame, text="50-99%", font=f_small, 
-                bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left", padx=(2, 12))
-        
-        tk.Label(legend_frame, text="○", font=f_small, 
-                bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left")
-        tk.Label(legend_frame, text="0-49%", font=f_small, 
-                bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left", padx=(2, 12))
+        for symbol, color, label in legends:
+            tk.Label(legend_frame, text=symbol, font=f_small, 
+                    bg=PALETTE["card"], fg=color).pack(side="left")
+            tk.Label(legend_frame, text=label, font=f_small, 
+                    bg=PALETTE["card"], fg=PALETTE["muted"]).pack(side="left", padx=(2, 12))
         
         # Calendar grid
         grid_frame = tk.Frame(history_card, bg=PALETTE["card"])
         grid_frame.pack(fill="x", padx=16, pady=(6, 16))
         
-        # Day names header
         for i, day in enumerate(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]):
             tk.Label(grid_frame, text=day, font=("DejaVu Sans", 7), 
                     bg=PALETTE["card"], fg=PALETTE["muted"],
                     width=8).grid(row=0, column=i, padx=1, pady=(0, 4))
         
-        # Organize history into weeks
         dates = sorted(history.keys())
         weeks = []
         current_week = [None] * 7
@@ -814,13 +936,11 @@ def run_app():
         if any(x is not None for x in current_week):
             weeks.append(current_week)
         
-        # Fill grid
         for week_idx, week in enumerate(weeks):
             for day_idx, day_data in enumerate(week):
                 if day_data:
                     percent = day_data["percent"]
                     
-                    # Color based on completion
                     if percent >= 100:
                         bg_color = PALETTE["success"]
                         fg_color = "white"
@@ -841,7 +961,6 @@ def run_app():
                     tk.Label(cell, text=day_text, font=("DejaVu Sans", 8, "bold"),
                             bg=bg_color, fg=fg_color).pack(expand=True)
                     
-                    # Tooltip on hover
                     def create_tooltip(widget, text):
                         tooltip = None
                         
@@ -849,9 +968,8 @@ def run_app():
                             nonlocal tooltip
                             if tooltip:
                                 return
-                            x, y, _, _ = widget.bbox("insert") if hasattr(widget, 'bbox') else (0, 0, 0, 0)
-                            x += widget.winfo_rootx() + 30
-                            y += widget.winfo_rooty() + 30
+                            x = widget.winfo_rootx() + 30
+                            y = widget.winfo_rooty() + 30
                             
                             tooltip = tk.Toplevel(widget)
                             tooltip.wm_overrideredirect(True)
@@ -875,14 +993,12 @@ def run_app():
                         widget.bind("<Enter>", show_tooltip)
                         widget.bind("<Leave>", hide_tooltip)
                     
-                    # Create tooltip text
                     items_text = "\n".join([f"{'✓' if item['done'] else '○'} {item['name']}" 
                                            for item in day_data["items"]])
                     tooltip_text = f"{date_obj.strftime('%A, %d %B')}\n{day_data['completed']}/{day_data['total']} completed\n\n{items_text}"
                     
                     create_tooltip(cell, tooltip_text)
                 else:
-                    # Empty cell
                     cell = tk.Frame(grid_frame, bg=PALETTE["bg"], width=32, height=32)
                     cell.grid(row=week_idx + 1, column=day_idx, padx=2, pady=2)
 
@@ -891,7 +1007,6 @@ def run_app():
         """Build the mastered items view."""
         mastered = store.get_mastered_items()
         
-        # Header
         mastered_header = tk.Frame(body, bg=PALETTE["bg"])
         mastered_header.pack(fill="x", pady=(16, 6))
         
